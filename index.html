@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>SKYBOUND: Elite Flight Simulation</title>
+    <style>
+        :root {
+            --glass-bg: rgba(15, 25, 35, 0.4);
+            --glass-border: rgba(255, 255, 255, 0.15);
+            --neon: #00ffcc;
+        }
+
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        
+        html, body {
+            margin: 0; padding: 0; width: 100vw; height: 100vh;
+            background-color: #000; overflow: hidden; overscroll-behavior: none; touch-action: none;
+            font-family: -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        canvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+
+        .glass {
+            background: var(--glass-bg); border: 1px solid var(--glass-border);
+            backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3); border-radius: 16px; color: white;
+        }
+
+        /* --- PRE-FLIGHT MENU --- */
+        #start-screen {
+            position: absolute; inset: 0; z-index: 1000;
+            background: radial-gradient(circle at center, transparent 0%, rgba(0,0,0,0.9) 100%);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            transition: opacity 0.3s ease; backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+        }
+        .menu-box { padding: 40px 60px; text-align: center; }
+        h1 { font-size: 3rem; margin: 0 0 5px 0; font-weight: 900; letter-spacing: 6px; text-shadow: 0 4px 20px rgba(0,255,204,0.5); }
+        .subtitle { color: #aaa; font-size: 1rem; margin-bottom: 40px; letter-spacing: 4px; text-transform: uppercase; }
+        #start-btn {
+            background: rgba(255, 255, 255, 0.1); border: 1px solid var(--neon); color: var(--neon);
+            padding: 18px 60px; font-size: 1.2rem; border-radius: 40px; font-weight: bold;
+            letter-spacing: 2px; text-transform: uppercase; cursor: pointer;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.2); transition: transform 0.1s;
+        }
+        #start-btn:active { transform: scale(0.95); }
+
+        /* --- HUD & INSTRUMENTS --- */
+        #ui-layer {
+            position: absolute; inset: 0; z-index: 100; display: none; pointer-events: none;
+            padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+        }
+
+        #hud-top { display: flex; justify-content: space-between; align-items: flex-start; }
+        .instrument { padding: 12px 25px; text-align: center; min-width: 100px; }
+        .inst-val { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 2px 5px rgba(0,0,0,0.8); }
+        .inst-lbl { font-size: 10px; color: var(--neon); font-weight: 700; letter-spacing: 2px; margin-top: 4px; }
+
+        /* Artificial Horizon */
+        #ah-container { width: 110px; height: 110px; border-radius: 50%; overflow: hidden; border: 3px solid rgba(255,255,255,0.4); position: relative; box-shadow: 0 8px 25px rgba(0,0,0,0.6); }
+        #ah-pitch { position: absolute; width: 200%; height: 200%; top: -50%; left: -50%; background: linear-gradient(to bottom, #1e90ff 50%, #6e3e18 50%); transform-origin: center; transition: transform 0.05s linear; }
+        #ah-reticle { position: absolute; top: 50%; left: 50%; width: 70px; height: 2px; background: var(--neon); transform: translate(-50%, -50%); box-shadow: 0 0 8px var(--neon); border-radius: 2px; }
+        #ah-reticle::before { content: ''; position: absolute; top: -6px; left: 34px; width: 2px; height: 6px; background: var(--neon); }
+
+        #stall-warning { position: absolute; top: 160px; left: 50%; transform: translateX(-50%); color: #ff3333; font-size: 28px; font-weight: 900; letter-spacing: 4px; text-shadow: 0 0 15px #ff3333; opacity: 0; transition: opacity 0.2s; }
+        #crash-flash { position: absolute; inset: 0; background: red; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 999; }
+
+        /* --- TOUCH CONTROLS --- */
+        #throttle-track {
+            position: absolute; left: max(20px, env(safe-area-inset-left)); bottom: max(30px, env(safe-area-inset-bottom));
+            width: 45px; height: 250px; pointer-events: auto; z-index: 101; border-radius: 25px; overflow: hidden;
+        }
+        #throttle-fill { position: absolute; bottom: 0; left: 0; width: 100%; height: 50%; background: linear-gradient(to top, rgba(0,255,204,0.2), rgba(0,255,204,0.6)); pointer-events: none; }
+        #throttle-knob {
+            position: absolute; left: -5px; width: 55px; height: 35px; background: #fff; border-radius: 10px;
+            bottom: 50%; transform: translateY(50%); box-shadow: 0 4px 15px rgba(0,0,0,0.5); pointer-events: none;
+        }
+
+        #joystick-base {
+            position: absolute; width: 130px; height: 130px; border-radius: 50%; display: none;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 101;
+        }
+        #joystick-stick {
+            position: absolute; top: 50%; left: 50%; width: 55px; height: 55px; background: rgba(255,255,255,0.9);
+            border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 4px 15px rgba(0,0,0,0.6); pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="game-canvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="hud-top">
+            <div class="glass instrument"><div id="val-spd" class="inst-val">0</div><div class="inst-lbl">KNOTS</div></div>
+            <div id="ah-container"><div id="ah-pitch"></div><div id="ah-reticle"></div></div>
+            <div class="glass instrument"><div id="val-alt" class="inst-val">0</div><div class="inst-lbl">FEET</div></div>
+        </div>
+        <div id="stall-warning">STALL</div>
+        <div id="throttle-track" class="glass"><div id="throttle-fill"></div><div id="throttle-knob"></div></div>
+        <div id="joystick-base" class="glass"><div id="joystick-stick"></div></div>
+    </div>
+
+    <div id="crash-flash"></div>
+
+    <div id="start-screen">
+        <div class="glass menu-box">
+            <h1>SKYBOUND</h1>
+            <div class="subtitle">Zero Defects Engine</div>
+            <button id="start-btn">ENGAGE</button>
+        </div>
+    </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/**
+ * PREMIUM ARCHITECTURE
+ * 1. Rendering: Three.js
+ * 2. Physics: Rigid-Body Aerodynamics + Quaternions
+ * 3. Terrain: GLSL Shader + Vanilla JS CPU Parity
+ */
+
+// --- 1. ENGINE INITIALIZATION ---
+const canvas = document.getElementById('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", logarithmicDepthBuffer: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const skyColor = new THREE.Color(0x5381a8);
+scene.background = skyColor;
+scene.fog = new THREE.FogExp2(skyColor, 0.00015); 
+
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 1, 25000);
+const clock = new THREE.Clock();
+let isStarted = false, isPaused = true, lastTime = 0;
+
+// Lighting
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const sun = new THREE.DirectionalLight(0xfff5e6, 1.2);
+sun.castShadow = true;
+sun.shadow.mapSize.width = 1024; sun.shadow.mapSize.height = 1024;
+sun.shadow.camera.near = 10; sun.shadow.camera.far = 200;
+const sh = 15; sun.shadow.camera.left = -sh; sun.shadow.camera.right = sh; sun.shadow.camera.top = sh; sun.shadow.camera.bottom = -sh;
+scene.add(sun);
+
+// --- 2. CPU/GPU PARITY MATH (FBM NOISE) ---
+function fract(x) { return x - Math.floor(x); }
+function hash(x, y) { return fract(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453123); }
+function noise(x, y) {
+    let ix = Math.floor(x), iy = Math.floor(y);
+    let fx = fract(x), fy = fract(y);
+    let ux = fx * fx * (3.0 - 2.0 * fx), uy = fy * fy * (3.0 - 2.0 * fy);
+    return (hash(ix, iy) * (1 - ux) + hash(ix + 1, iy) * ux) * (1 - uy) +
+           (hash(ix, iy + 1) * (1 - ux) + hash(ix + 1, iy + 1) * ux) * uy;
+}
+function fbm(x, y) {
+    let v = 0.0, a = 0.5;
+    let cos05 = Math.cos(0.5), sin05 = Math.sin(0.5);
+    for (let i = 0; i < 5; i++) {
+        v += a * noise(x, y);
+        let nx = (cos05 * x - sin05 * y) * 2.0 + 100.0;
+        let ny = (sin05 * x + cos05 * y) * 2.0 + 100.0;
+        x = nx; y = ny; a *= 0.5;
+    }
+    return v;
+}
+function getElevation(x, z) {
+    let h = fbm(x * 0.001, z * 0.001);
+    return Math.max(0.0, h * h * h * 4000.0 - 200.0);
+}
+
+// --- 3. GPU TREADMILL TERRAIN ---
+const terrainGeo = new THREE.PlaneGeometry(25000, 25000, 200, 200).rotateX(-Math.PI / 2);
+const terrainMat = new THREE.ShaderMaterial({
+    uniforms: { lightDir: { value: new THREE.Vector3(0.5, 1.0, 0.5).normalize() } },
+    vertexShader: `
+        varying float vHeight; varying vec3 vWorldPos; varying vec3 vNormal;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453123); }
+        float noise(vec2 p) {
+            vec2 i = floor(p), f = fract(p), u = f*f*(3.0-2.0*f);
+            return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), u.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), u.x), u.y);
+        }
+        float fbm(vec2 p) {
+            float v = 0.0, a = 0.5;
+            mat2 R = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
+            for(int i=0; i<5; i++){ v += a*noise(p); p = R*p*2.0+vec2(100.0); a*=0.5; } return v;
+        }
+        float getH(vec2 p) { return max(0.0, pow(fbm(p * 0.001), 3.0) * 4000.0 - 200.0); }
+        void main() {
+            vec4 wPos = modelMatrix * vec4(position, 1.0);
+            float h = getH(wPos.xz);
+            wPos.y = h; vHeight = h; vWorldPos = wPos.xyz;
+            float eps = 10.0;
+            vec3 n = vec3(getH(wPos.xz - vec2(eps, 0.0)) - getH(wPos.xz + vec2(eps, 0.0)), 2.0 * eps, getH(wPos.xz - vec2(0.0, eps)) - getH(wPos.xz + vec2(0.0, eps)));
+            vNormal = normalize(n);
+            gl_Position = projectionMatrix * viewMatrix * wPos;
+        }
+    `,
+    fragmentShader: `
+        uniform vec3 lightDir; varying float vHeight; varying vec3 vWorldPos; varying vec3 vNormal;
+        void main() {
+            vec3 col;
+            if(vHeight <= 1.0) col = vec3(0.05, 0.3, 0.6);
+            else if(vHeight < 30.0) col = mix(vec3(0.7, 0.6, 0.4), vec3(0.15, 0.4, 0.15), vHeight/30.0);
+            else if(vHeight < 400.0) col = vec3(0.15, 0.4, 0.15);
+            else if(vHeight < 1200.0) col = mix(vec3(0.15, 0.4, 0.15), vec3(0.4, 0.4, 0.4), (vHeight-400.0)/800.0);
+            else col = mix(vec3(0.4, 0.4, 0.4), vec3(0.9, 0.9, 0.95), clamp((vHeight-1200.0)/400.0, 0.0, 1.0));
+            
+            float spec = 0.0;
+            if(vHeight <= 1.0) {
+                vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                spec = pow(max(dot(normalize(vNormal), normalize(lightDir + viewDir)), 0.0), 32.0) * 0.5;
+            }
+            float diff = max(dot(normalize(vNormal), lightDir), 0.0);
+            col = col * (diff * 0.7 + 0.3) + vec3(spec);
+            
+            float fog = smoothstep(2000.0, 18000.0, length(cameraPosition - vWorldPos));
+            gl_FragColor = vec4(mix(col, vec3(0.32, 0.5, 0.65), fog), 1.0);
+        }
+    `
+});
+const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+scene.add(terrain);
+
+// Instanced Procedural Clouds
+const cloudCount = 100;
+const clouds = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, flatShading: true }), cloudCount);
+const cloudData = []; const cloudDummy = new THREE.Object3D();
+for (let i = 0; i < cloudCount; i++) {
+    let s = 100 + Math.random() * 200;
+    cloudData.push({ x: (Math.random() - 0.5) * 30000, y: 1500 + Math.random() * 3000, z: (Math.random() - 0.5) * 30000, s: new THREE.Vector3(s, s * 0.6, s) });
+}
+scene.add(clouds);
+
+// --- 4. PREMIUM AIRCRAFT ---
+const planeGroup = new THREE.Group();
+const mWhite = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.3 });
+const mRed = new THREE.MeshStandardMaterial({ color: 0xff3333, roughness: 0.3 });
+const mGlass = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.0, metalness: 0.8 });
+
+const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.4, 8, 32).rotateX(Math.PI/2), mWhite); fuse.castShadow = true; planeGroup.add(fuse);
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.5, 32).rotateX(Math.PI/2), mRed); nose.position.z = -4.75; nose.castShadow = true; planeGroup.add(nose);
+const cockpit = new THREE.Mesh(new THREE.CapsuleGeometry(0.6, 2, 16, 16).rotateX(Math.PI/2), mGlass); cockpit.position.set(0, 0.6, -1.5); planeGroup.add(cockpit);
+const wing = new THREE.Mesh(new THREE.BoxGeometry(14, 0.15, 2.5), mWhite); wing.position.set(0, -0.2, -0.5); wing.castShadow = true; planeGroup.add(wing);
+const tail = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.15, 1.5), mWhite); tail.position.set(0, 0, 3.5); planeGroup.add(tail);
+const vStab = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2, 1.5), mRed); vStab.position.set(0, 1, 3.5); planeGroup.add(vStab);
+
+const propBlur = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.1, 32).rotateX(Math.PI/2), new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.3 }));
+propBlur.position.set(0, 0, -5.6); planeGroup.add(propBlur);
+scene.add(planeGroup);
+
+// --- 5. RIGID BODY PHYSICS ---
+const physics = {
+    pos: new THREE.Vector3(0, 1500, 0), vel: new THREE.Vector3(0, 0, -80), // ~150 knots
+    quat: new THREE.Quaternion(), angVel: new THREE.Vector3(),
+    mass: 1200, wingArea: 16, maxThrust: 25000,
+    reset: function() {
+        this.pos.set(0, 1500, 0); this.vel.set(0, 0, -80);
+        this.quat.identity(); this.angVel.set(0,0,0);
+        inputs.throttle = 0.5; inputs.targetThrottle = 0.5; inputs.pitch = 0; inputs.roll = 0;
+        updateThrottleUI();
+    },
+    update: function(dt) {
+        if(dt > 0.1) dt = 0.1;
+        inputs.throttle += (inputs.targetThrottle - inputs.throttle) * 5 * dt;
+
+        let forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.quat);
+        let up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.quat);
+        
+        let localVel = this.vel.clone().applyQuaternion(this.quat.clone().invert());
+        let speedSq = this.vel.lengthSq(); let speed = Math.sqrt(speedSq);
+
+        let aoa = speed > 5 ? Math.atan2(-localVel.y, -localVel.z) : 0;
+        let isStalled = Math.abs(aoa) > 0.28; // ~16 deg stall threshold
+        
+        let cl = isStalled ? Math.sign(aoa) * 0.7 : aoa * 5.0; // Lift collapses on stall
+        let q = 0.5 * 1.225 * speedSq;
+
+        let lift = up.clone().multiplyScalar(q * this.wingArea * cl);
+        let cd = 0.025 + 0.05 * cl * cl + (isStalled ? 0.2 : 0);
+        let drag = (speed > 1 ? this.vel.clone().normalize() : forward.clone()).negate().multiplyScalar(q * this.wingArea * cd);
+        let thrust = forward.clone().multiplyScalar(this.maxThrust * inputs.throttle);
+        
+        this.vel.add(lift.add(drag).add(thrust).add(new THREE.Vector3(0, -9.81 * this.mass, 0)).divideScalar(this.mass).multiplyScalar(dt));
+        this.pos.add(this.vel.clone().multiplyScalar(dt));
+
+        let ground = getElevation(this.pos.x, this.pos.z);
+        if (this.pos.y < ground + 2) {
+            if (speed > 40 || Math.abs(aoa) > 0.4) triggerCrash(); // Hard impact
+            else { // Skid
+                this.pos.y = ground + 2;
+                if (this.vel.y < 0) this.vel.y *= -0.5;
+                this.vel.multiplyScalar(0.95);
+            }
+        }
+
+        let qAuth = Math.min(1.0, speedSq / 2500); // Control authority
+        let targetPitch = inputs.pitch * 1.5 * qAuth;
+        let targetRoll = -inputs.roll * 2.5 * qAuth;
+        if (isStalled && speed < 40) targetPitch -= 1.0; // Nose drops automatically in stall
+        
+        this.angVel.lerp(new THREE.Vector3(targetPitch, -inputs.roll * 0.5 * qAuth, targetRoll), dt * 5.0);
+        this.quat.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.angVel.x * dt, this.angVel.y * dt, this.angVel.z * dt, 'XYZ'))).normalize();
+        
+        return { isStalled };
+    }
+};
+
+const inputs = { throttle: 0.5, targetThrottle: 0.5, pitch: 0, roll: 0 };
+
+// --- 6. TOUCH CONTROLS ---
+const touches = {};
+const joyBase = document.getElementById('joystick-base');
+const joyStick = document.getElementById('joystick-stick');
+const tTrack = document.getElementById('throttle-track');
+const tKnob = document.getElementById('throttle-knob');
+const tFill = document.getElementById('throttle-fill');
+
+function updateThrottleUI() {
+    let p = inputs.targetThrottle * 100;
+    tFill.style.height = `${p}%`; tKnob.style.bottom = `${p}%`;
+}
+function processThrottle(y) {
+    let rect = tTrack.getBoundingClientRect();
+    inputs.targetThrottle = Math.max(0, Math.min(1, 1.0 - ((y - rect.top) / rect.height)));
+    updateThrottleUI();
+}
+
+document.addEventListener('touchstart', e => {
+    if(e.target.tagName === 'BUTTON') return; e.preventDefault();
+    for(let t of e.changedTouches) {
+        if(t.clientX < window.innerWidth / 2) {
+            touches[t.identifier] = { type: 'throttle' }; processThrottle(t.clientY);
+        } else {
+            touches[t.identifier] = { type: 'joy', sx: t.clientX, sy: t.clientY };
+            joyBase.style.display = 'block'; joyBase.style.left = t.clientX + 'px'; joyBase.style.top = t.clientY + 'px';
+            joyStick.style.transform = 'translate(-50%, -50%)';
+        }
+    }
+}, {passive: false});
+
+document.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for(let t of e.changedTouches) {
+        let tp = touches[t.identifier]; if(!tp) continue;
+        if(tp.type === 'throttle') processThrottle(t.clientY);
+        else if(tp.type === 'joy') {
+            let dx = t.clientX - tp.sx, dy = t.clientY - tp.sy;
+            let dist = Math.hypot(dx, dy), maxR = 50;
+            if(dist > maxR) { dx = (dx/dist)*maxR; dy = (dy/dist)*maxR; }
+            joyStick.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+            inputs.roll = dx / maxR; inputs.pitch = dy / maxR;
+        }
+    }
+}, {passive: false});
+
+const handleTouchEnd = e => {
+    e.preventDefault();
+    for(let t of e.changedTouches) {
+        let tp = touches[t.identifier];
+        if(tp && tp.type === 'joy') { joyBase.style.display = 'none'; inputs.roll = 0; inputs.pitch = 0; }
+        delete touches[t.identifier];
+    }
+};
+document.addEventListener('touchend', handleTouchEnd, {passive: false}); document.addEventListener('touchcancel', handleTouchEnd, {passive: false});
+
+// --- 7. START FLOW & LOOP ---
+function triggerCrash() {
+    isPaused = true; document.getElementById('crash-flash').style.opacity = 1;
+    setTimeout(() => { document.getElementById('crash-flash').style.opacity = 0; physics.reset(); isPaused = false; lastTime = performance.now(); }, 600);
+}
+
+document.getElementById('start-btn').addEventListener('click', () => {
+    document.getElementById('start-screen').style.opacity = '0';
+    setTimeout(() => {
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('ui-layer').style.display = 'block';
+        lastTime = performance.now(); // FLUSH DELTA
+        isStarted = true; isPaused = false;
+    }, 300);
+});
+
+document.addEventListener('visibilitychange', () => {
+    if(document.hidden && isStarted && !isPaused) {
+        isPaused = true;
+        document.getElementById('start-screen').style.display = 'flex';
+        document.getElementById('start-screen').style.opacity = '1';
+        document.getElementById('start-btn').innerText = 'RESUME';
+    }
+});
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+updateThrottleUI();
+
+function animate(time) {
+    requestAnimationFrame(animate);
+    
+    if(!isStarted || isPaused) {
+        // Cinematic Orbit (Zero Black Screens)
+        let t = time * 0.0002;
+        camera.position.set(physics.pos.x + Math.sin(t)*30, physics.pos.y + 10, physics.pos.z + Math.cos(t)*30);
+        camera.lookAt(physics.pos);
+        renderer.render(scene, camera); return;
+    }
+
+    let dt = (time - lastTime) / 1000; lastTime = time;
+    let physState = physics.update(dt);
+    
+    planeGroup.position.copy(physics.pos);
+    planeGroup.quaternion.copy(physics.quat);
+
+    // Smooth Chase Cam
+    let fwd = new THREE.Vector3(0,0,-1).applyQuaternion(physics.quat);
+    let up = new THREE.Vector3(0,1,0).applyQuaternion(physics.quat);
+    camera.position.lerp(physics.pos.clone().add(fwd.clone().multiplyScalar(-25)).add(up.clone().multiplyScalar(6)), 5 * dt);
+    camera.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position, physics.pos.clone().add(fwd.clone().multiplyScalar(50)), up)), 8 * dt);
+
+    // Light Tracker & GPU Treadmill
+    sun.position.copy(planeGroup.position).add(new THREE.Vector3(50, 100, 50));
+    sun.target.position.copy(planeGroup.position); sun.target.updateMatrixWorld();
+    
+    const snap = 500;
+    terrain.position.x = Math.floor(camera.position.x / snap) * snap;
+    terrain.position.z = Math.floor(camera.position.z / snap) * snap;
+
+    // Cloud Wrap Memory Management
+    for(let i=0; i<cloudCount; i++) {
+        let x = cloudData[i].x - camera.position.x, z = cloudData[i].z - camera.position.z;
+        if(x > 15000) cloudData[i].x -= 30000; else if(x < -15000) cloudData[i].x += 30000;
+        if(z > 15000) cloudData[i].z -= 30000; else if(z < -15000) cloudData[i].z += 30000;
+        cloudDummy.position.set(cloudData[i].x, cloudData[i].y, cloudData[i].z);
+        cloudDummy.scale.copy(cloudData[i].s); cloudDummy.updateMatrix();
+        clouds.setMatrixAt(i, cloudDummy.matrix);
+    }
+    clouds.instanceMatrix.needsUpdate = true;
+
+    // Premium UI Sync
+    document.getElementById('val-spd').innerText = Math.round(physics.vel.length() * 1.94384);
+    document.getElementById('val-alt').innerText = Math.round(physics.pos.y * 3.28084);
+    document.getElementById('stall-warning').style.opacity = physState.isStalled ? 1 : 0;
+    propBlur.rotation.z += (10 + inputs.throttle * 40) * dt;
+
+    let right = new THREE.Vector3(1,0,0).applyQuaternion(physics.quat);
+    let pDeg = Math.asin(Math.max(-1, Math.min(1, fwd.y))) * 180 / Math.PI;
+    let rDeg = Math.atan2(right.y, up.y) * 180 / Math.PI;
+    document.getElementById('ah-pitch').style.transform = `rotate(${-rDeg}deg) translateY(${pDeg * 2}px)`;
+
+    renderer.render(scene, camera);
+}
+
+// Guarantee pre-compilation to dodge black screens
+renderer.render(scene, camera);
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
